@@ -121,7 +121,7 @@ local function killDelay()
 	return KILL_DELAYS[math.clamp(size, 1, 4)] or DEFAULT_KILL_DELAY
 end
 
-local autoShotDelay = 1
+local autoShotDelay = 0.1
 
 local killKeyEnabled = false
 local killKeyName = "T"
@@ -1261,7 +1261,7 @@ local queueNoclip = true
 local queueTeleport = true
 local queueAnyway = false
 local queueShowPads = false
-local queueSpeed = 35
+local queueSpeed = 16
 local queueMode = "2v2"
 local queueWalking = false
 local queueWaiting = false
@@ -1271,7 +1271,7 @@ local queuePara = nil
 local padMarks = {}
 
 local queueAutoHop = true
-local queueHopTimeout = 100
+local queueHopTimeout = 20
 local queueHopping = false
 local hopPara = nil
 
@@ -1792,210 +1792,6 @@ task.spawn(function()
 	end
 end)
 
--- ===================== SPECTATE SHOWS NAMED =====================
-local specOn = false
-local specRange = 150
-local specGui = nil
-local specFrame = nil
-local specLabel = nil
-local specBar = nil
-local specLastScan = 0
-
-local BAR_HINTS = { "hp", "health", "vida" }
-
-local function specIsBarCandidate(d)
-	if not d:IsA("GuiObject") then return false end
-	if not d.Visible then return false end
-	local n = d.Name:lower()
-	local matched = false
-	for _, k in ipairs(BAR_HINTS) do
-		if n:find(k) then
-			matched = true
-			break
-		end
-	end
-	if not matched then return false end
-	if n:find("text") or n:find("label") or n:find("num") or n:find("icon") or n:find("name") then return false end
-	local s = d.AbsoluteSize
-	return s.X >= 40 and s.Y >= 3 and s.Y <= 90
-end
-
-local function findHpBar()
-	local pg = plr:FindFirstChild("PlayerGui")
-	if not pg then return nil end
-	local best, bestScore = nil, 0
-	for _, d in ipairs(pg:GetDescendants()) do
-		if specIsBarCandidate(d) then
-			local score = d.AbsoluteSize.X * 2
-			if d.AbsolutePosition.Y > 250 then score += 120 end
-			if score > bestScore then
-				best, bestScore = d, score
-			end
-		end
-	end
-	return best
-end
-
-local function specCollect()
-	local set, out = {}, {}
-	local myMatch = plr:GetAttribute("Match")
-	local myChar = plr.Character
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-
-	local function add(v)
-		local name
-		if typeof(v) == "Instance" then
-			if v:IsA("Player") then name = v.Name end
-		elseif type(v) == "number" then
-			local pl = Players:GetPlayerByUserId(v)
-			if pl then name = pl.Name end
-		elseif type(v) == "string" then
-			name = v
-		end
-		if name and name ~= "" and not set[name] then
-			set[name] = true
-			table.insert(out, name)
-		end
-	end
-
-	-- strongest signal: spectator attributes stored on the local player
-	for k, v in pairs(plr:GetAttributes()) do
-		if k:lower():find("spectat") then
-			if type(v) == "table" then
-				for _, it in pairs(v) do add(it) end
-			else
-				add(v)
-			end
-		end
-	end
-
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= plr then
-			local flagged = false
-
-			for k, v in pairs(p:GetAttributes()) do
-				local kn = k:lower()
-				if kn:find("spectat") or kn:find("watch") then
-					if v == true then flagged = true end
-					if v == plr or v == plr.Name or v == plr.UserId then flagged = true end
-					if myMatch and v == myMatch then flagged = true end
-					if typeof(v) == "Instance" and v:IsA("Player") and v == plr then flagged = true end
-				end
-			end
-
-			if not flagged and myRoot then
-				local c = p.Character
-				local h = c and c:FindFirstChildOfClass("Humanoid")
-				local r = c and c:FindFirstChild("HumanoidRootPart")
-				local pm = p:GetAttribute("Match")
-				local inM = pm ~= nil and pm ~= false and pm ~= ""
-				if h and r and h.Health > 0 and c.Parent == Workspace
-					and (not inM or pm ~= myMatch)
-					and not isTeammate(p)
-					and (r.Position - myRoot.Position).Magnitude <= specRange then
-					flagged = true
-				end
-			end
-
-			if flagged then add(p) end
-		end
-	end
-
-	table.sort(out)
-	return out
-end
-
-local function specEnsureGui()
-	if specGui and specGui.Parent then return true end
-
-	specGui = Instance.new("ScreenGui")
-	specGui.Name = "Knxy_SpectateNames"
-	specGui.ResetOnSpawn = false
-	specGui.IgnoreGuiInset = true
-	specGui.DisplayOrder = 9998
-	pcall(function() specGui.Parent = getEspParent() end)
-	if not specGui.Parent then
-		specGui.Parent = plr:WaitForChild("PlayerGui")
-	end
-
-	specFrame = Instance.new("Frame")
-	specFrame.Name = "SpectateNames"
-	specFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
-	specFrame.BackgroundTransparency = 0.25
-	specFrame.BorderSizePixel = 0
-	specFrame.ZIndex = 20
-	specFrame.Visible = false
-	specFrame.Parent = specGui
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 3)
-	corner.Parent = specFrame
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(255, 255, 255)
-	stroke.Transparency = 0.85
-	stroke.Thickness = 1
-	stroke.Parent = specFrame
-
-	specLabel = Instance.new("TextLabel")
-	specLabel.Name = "Names"
-	specLabel.Position = UDim2.new(0, 4, 0, 0)
-	specLabel.Size = UDim2.new(1, -8, 1, 0)
-	specLabel.BackgroundTransparency = 1
-	specLabel.Font = Enum.Font.GothamBold
-	specLabel.TextScaled = true
-	specLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	specLabel.TextXAlignment = Enum.TextXAlignment.Left
-	specLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	specLabel.Text = ""
-	specLabel.ZIndex = 21
-	specLabel.Parent = specFrame
-
-	return true
-end
-
-local function specRender()
-	local names = specCollect()
-
-	if #names == 0 then
-		if specFrame then specFrame.Visible = false end
-		return
-	end
-
-	if not specEnsureGui() then return end
-	if not specLabel or not specLabel.Parent then return end
-
-	if not specBar or not specBar.Parent or specBar.AbsoluteSize.Y <= 0 then
-		if os.clock() - specLastScan >= 1 then
-			specLastScan = os.clock()
-			specBar = findHpBar()
-		end
-	end
-
-	if specBar and specBar.Parent then
-		local pos, size = specBar.AbsolutePosition, specBar.AbsoluteSize
-		specFrame.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y)
-		specFrame.Size = UDim2.fromOffset(size.X, size.Y)
-	else
-		specFrame.Position = UDim2.new(0.5, -110, 1, -110)
-		specFrame.Size = UDim2.fromOffset(220, 20)
-	end
-
-	specFrame.Visible = true
-	specLabel.Text = "👁 " .. table.concat(names, ", ")
-end
-
-task.spawn(function()
-	while ALIVE do
-		task.wait(0.1)
-		if specOn then
-			pcall(specRender)
-		elseif specFrame and specFrame.Visible then
-			specFrame.Visible = false
-		end
-	end
-end)
-
 -- ===================== TABS =====================
 local mainTab = Window:Tab({ Title = "Kill All", Icon = "skull" })
 
@@ -2163,7 +1959,7 @@ reg("autoShot", function(v)
 	end
 end, nil, false)
 
-reg("autoShotDelay", function(v) autoShotDelay = tonumber(v) or 1 end, nil, 1)
+reg("autoShotDelay", function(v) autoShotDelay = tonumber(v) or 0.1 end, nil, 0.1)
 
 reg("wallCheck", function(v) wallCheck = v end, nil, true)
 
@@ -2176,10 +1972,12 @@ local elAutoShot = shotTab:Toggle({
 })
 CFG.autoShot.el = elAutoShot
 
-shotTab:Paragraph({
-	Title = "Shot Delay",
-	Desc = "Fixed at 1 second between shots.",
+local elShotDelay = shotTab:Slider({
+	Title = "Shot Delay (seconds)",
+	Value = { Min = 0, Max = 1, Default = 0.1, Increment = 0.05 },
+	Callback = function(v) setCfg("autoShotDelay", tonumber(v) or 0.1) end,
 })
+CFG.autoShotDelay.el = elShotDelay
 
 shotTab:Section({ Title = "Filters" })
 
@@ -2199,7 +1997,7 @@ CFG.shotTeamCheck.el = elShotTeam
 
 shotTab:Paragraph({
 	Title = "Note",
-	Desc = "Auto Shot is independent from Auto Kill: its own toggle and filters.",
+	Desc = "Auto Shot is independent from Auto Kill: its own toggle, delay and filters.",
 })
 
 local tradeTab = Window:Tab({ Title = "Trade", Icon = "repeat" })
@@ -2239,6 +2037,15 @@ local elAcceptReq = tradeTab:Toggle({
 	Callback = function(v) setCfg("autoAcceptReq", v) end,
 })
 CFG.autoAcceptReq.el = elAcceptReq
+
+tradeTab:Section({ Title = "Options" })
+
+local elRearm = tradeTab:Slider({
+	Title = "Re-trade delay (seconds)",
+	Value = { Min = 1, Max = 30, Default = 5, Increment = 1 },
+	Callback = function(v) setCfg("rearm", tonumber(v) or 5) end,
+})
+CFG.rearm.el = elRearm
 
 tradeTab:Section({ Title = "Server Hop" })
 
@@ -2292,6 +2099,13 @@ local elHitboxColor = hbTab:Colorpicker({
 	Callback = function(c) setCfg("hitboxColor", c) end,
 })
 CFG.hitboxColor.el = elHitboxColor
+
+local elHitboxTrans = hbTab:Slider({
+	Title = "Transparency",
+	Value = { Min = 0, Max = 1, Default = 0.8, Increment = 0.1 },
+	Callback = function(v) setCfg("hitboxTrans", tonumber(v) or 0.8) end,
+})
+CFG.hitboxTrans.el = elHitboxTrans
 
 local plTab = Window:Tab({ Title = "Player", Icon = "settings" })
 
@@ -2466,31 +2280,6 @@ local elDashCD = visTab:Toggle({
 })
 CFG.dashNoCooldown.el = elDashCD
 
-visTab:Section({ Title = "Spectate" })
-
-reg("specOn", function(v)
-	specOn = v
-	if v then
-		task.spawn(function() specBar = findHpBar() end)
-	elseif specFrame then
-		specFrame.Visible = false
-	end
-end, nil, false)
-
-reg("specRange", function(v) specRange = math.clamp(tonumber(v) or 150, 10, 500) end, nil, 150)
-
-local elSpecOn = visTab:Toggle({
-	Title = "Spectate Shows Named",
-	Value = false,
-	Callback = function(v) setCfg("specOn", v) end,
-})
-CFG.specOn.el = elSpecOn
-
-visTab:Paragraph({
-	Title = "Desc",
-	Desc = "Shows named in your closer hp bar who spectating your match — same size as the HP bar and merged with it.",
-})
-
 visTab:Section({ Title = "Info" })
 
 visTab:Paragraph({
@@ -2581,6 +2370,270 @@ espTab:Paragraph({
 	Desc = "ESP is fully client-side. Team Check hides teammates, Match Check activates ESP automatically when a match starts.",
 })
 
+-- ===================== SPECTATE TAB =====================
+local specOn = false
+local specRange = 150
+local specGui, specFrame, specLabel, specBar, specLastScan = nil, nil, nil, nil, 0
+
+local function specIsTeammate(p)
+	local a, b = p and p.Team, plr.Team
+	return a ~= nil and b ~= nil and a == b
+end
+
+local BAR_HINTS = { "hp", "health", "vida" }
+
+local function specIsBarCandidate(d)
+	if not d:IsA("GuiObject") then return false end
+	if not d.Visible then return false end
+	local n = d.Name:lower()
+	local matched = false
+	for _, k in ipairs(BAR_HINTS) do
+		if n:find(k) then
+			matched = true
+			break
+		end
+	end
+	if not matched then return false end
+	if n:find("text") or n:find("label") or n:find("num") or n:find("icon") or n:find("name") then return false end
+	local s = d.AbsoluteSize
+	return s.X >= 40 and s.Y >= 3 and s.Y <= 90
+end
+
+local function findHpBar()
+	local pg = plr:FindFirstChild("PlayerGui")
+	if not pg then return nil end
+	local best, bestScore = nil, 0
+	for _, d in ipairs(pg:GetDescendants()) do
+		if specIsBarCandidate(d) then
+			local score = d.AbsoluteSize.X * 2
+			if d.AbsolutePosition.Y > 250 then score += 120 end
+			if score > bestScore then
+				best, bestScore = d, score
+			end
+		end
+	end
+	return best
+end
+
+local function specCollect()
+	local set, out = {}, {}
+	local myMatch = plr:GetAttribute("Match")
+	local myChar = plr.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+	local function add(v)
+		local name
+		if typeof(v) == "Instance" then
+			if v:IsA("Player") then name = v.Name end
+		elseif type(v) == "number" then
+			local p = Players:GetPlayerByUserId(v)
+			if p then name = p.Name end
+		elseif type(v) == "string" then
+			name = v
+		end
+		if name and name ~= "" and not set[name] then
+			set[name] = true
+			table.insert(out, name)
+		end
+	end
+
+	for k, v in pairs(plr:GetAttributes()) do
+		if k:lower():find("spectat") then
+			if type(v) == "table" then
+				for _, it in pairs(v) do add(it) end
+			else
+				add(v)
+			end
+		end
+	end
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= plr then
+			local flagged = false
+
+			for k, v in pairs(p:GetAttributes()) do
+				local kn = k:lower()
+				if kn:find("spectat") or kn:find("watch") then
+					if v == true then flagged = true end
+					if v == plr or v == plr.Name or v == plr.UserId then flagged = true end
+					if myMatch and v == myMatch then flagged = true end
+					if typeof(v) == "Instance" and v:IsA("Player") and v == plr then flagged = true end
+				end
+			end
+
+			if not flagged and myRoot then
+				local c = p.Character
+				local h = c and c:FindFirstChildOfClass("Humanoid")
+				local r = c and c:FindFirstChild("HumanoidRootPart")
+				local pm = p:GetAttribute("Match")
+				local inM = pm ~= nil and pm ~= false and pm ~= ""
+				if h and r and h.Health > 0 and c.Parent == Workspace
+					and (not inM or pm ~= myMatch)
+					and not specIsTeammate(p)
+					and (r.Position - myRoot.Position).Magnitude <= specRange then
+					flagged = true
+				end
+			end
+
+			if flagged then add(p) end
+		end
+	end
+
+	table.sort(out)
+	return out
+end
+
+local function specEnsureGui()
+	if specGui and specGui.Parent then return true end
+
+	specGui = Instance.new("ScreenGui")
+	specGui.Name = "Knxy_SpectateNames"
+	specGui.ResetOnSpawn = false
+	specGui.IgnoreGuiInset = true
+	specGui.DisplayOrder = 9998
+	pcall(function() specGui.Parent = getEspParent() end)
+	if not specGui.Parent then
+		specGui.Parent = plr:WaitForChild("PlayerGui")
+	end
+
+	specFrame = Instance.new("Frame")
+	specFrame.Name = "SpectateNames"
+	specFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+	specFrame.BackgroundTransparency = 0.25
+	specFrame.BorderSizePixel = 0
+	specFrame.ZIndex = 20
+	specFrame.Visible = false
+	specFrame.Parent = specGui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 3)
+	corner.Parent = specFrame
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(255, 255, 255)
+	stroke.Transparency = 0.85
+	stroke.Thickness = 1
+	stroke.Parent = specFrame
+
+	specLabel = Instance.new("TextLabel")
+	specLabel.Name = "Names"
+	specLabel.Position = UDim2.new(0, 4, 0, 0)
+	specLabel.Size = UDim2.new(1, -8, 1, 0)
+	specLabel.BackgroundTransparency = 1
+	specLabel.Font = Enum.Font.GothamBold
+	specLabel.TextScaled = true
+	specLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	specLabel.TextXAlignment = Enum.TextXAlignment.Left
+	specLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	specLabel.Text = ""
+	specLabel.ZIndex = 21
+	specLabel.Parent = specFrame
+
+	return true
+end
+
+local function specRender()
+	local names = specCollect()
+
+	if #names == 0 then
+		if specFrame then specFrame.Visible = false end
+		return
+	end
+
+	if not specEnsureGui() then return end
+	if not specLabel or not specLabel.Parent then return end
+
+	if not specBar or not specBar.Parent or specBar.AbsoluteSize.Y <= 0 then
+		if os.clock() - specLastScan >= 1 then
+			specLastScan = os.clock()
+			specBar = findHpBar()
+		end
+	end
+
+	if specBar and specBar.Parent then
+		local pos, size = specBar.AbsolutePosition, specBar.AbsoluteSize
+		specFrame.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y)
+		specFrame.Size = UDim2.fromOffset(size.X, size.Y)
+	else
+		specFrame.Position = UDim2.new(0.5, -110, 1, -110)
+		specFrame.Size = UDim2.fromOffset(220, 20)
+	end
+
+	specFrame.Visible = true
+	specLabel.Text = "👁 " .. table.concat(names, ", ")
+end
+
+task.spawn(function()
+	while ALIVE do
+		task.wait(0.1)
+		if specOn then
+			pcall(specRender)
+		elseif specFrame and specFrame.Visible then
+			specFrame.Visible = false
+		end
+	end
+end)
+
+local specStatusPara = nil
+
+reg("specOn", function(v)
+	specOn = v
+	if v then
+		task.spawn(function() specBar = findHpBar() end)
+	elseif specFrame then
+		specFrame.Visible = false
+	end
+end, nil, false)
+
+reg("specRange", function(v) specRange = math.clamp(tonumber(v) or 150, 10, 500) end, nil, 150)
+
+local specTab = Window:Tab({ Title = "Spectate", Icon = "eye" })
+
+specTab:Section({ Title = "Spectate" })
+
+local elSpecOn = specTab:Toggle({
+	Title = "Spectate Shows Named",
+	Value = false,
+	Callback = function(v) setCfg("specOn", v) end,
+})
+CFG.specOn.el = elSpecOn
+
+specTab:Button({
+	Title = "Force Rescan HP Bar",
+	Callback = function()
+		specBar = findHpBar()
+		if specStatusPara and specStatusPara.SetDesc then
+			pcall(function()
+				specStatusPara:SetDesc(specBar and ("Locked to: " .. specBar:GetFullName()) or "No HP bar found")
+			end)
+		end
+	end,
+})
+
+specTab:Section({ Title = "Status" })
+
+specStatusPara = specTab:Paragraph({
+	Title = "Detected",
+	Desc = "—",
+})
+
+task.spawn(function()
+	while ALIVE do
+		task.wait(1)
+		pcall(function()
+			if specStatusPara and specStatusPara.SetDesc then
+				local n = #specCollect()
+				specStatusPara:SetDesc(string.format("Bar: %s | Watching: %d", specBar and specBar.Name or "none", n))
+			end
+		end)
+	end
+end)
+
+specTab:Paragraph({
+	Title = "Desc",
+	Desc = "Shows named in your closer hp bar who spectating your match — same size as the HP bar and merged with it.",
+})
+
 -- AUTO QUEUE TAB
 reg("queueOn", function(v)
 	queueOn = v
@@ -2610,14 +2663,14 @@ end, nil, true)
 
 reg("queueTeleport", function(v) queueTeleport = v end, nil, true)
 reg("queueAnyway", function(v) queueAnyway = v end, nil, false)
-reg("queueSpeed", function(v) queueSpeed = tonumber(v) or 35 end, nil, 35)
+reg("queueSpeed", function(v) queueSpeed = tonumber(v) or 16 end, nil, 16)
 
 reg("queueAutoHop", function(v)
 	queueAutoHop = v
 	if not v then setHopText(nil) end
 end, nil, true)
 
-reg("queueHopTimeout", function(v) queueHopTimeout = math.clamp(tonumber(v) or 100, 1, 300) end, nil, 100)
+reg("queueHopTimeout", function(v) queueHopTimeout = math.clamp(tonumber(v) or 20, 1, 100) end, nil, 20)
 
 reg("queueShowPads", function(v)
 	queueShowPads = v
@@ -2687,6 +2740,13 @@ local elQueueAnyway = queueTab:Toggle({
 })
 CFG.queueAnyway.el = elQueueAnyway
 
+local elQueueSpeed = queueTab:Slider({
+	Title = "Walk Speed While Queuing (16 = normal)",
+	Value = { Min = 16, Max = 80, Default = 16, Increment = 1 },
+	Callback = function(v) setCfg("queueSpeed", tonumber(v) or 16) end,
+})
+CFG.queueSpeed.el = elQueueSpeed
+
 queueTab:Section({ Title = "Server Hop" })
 
 local elQueueHop = queueTab:Toggle({
@@ -2696,9 +2756,16 @@ local elQueueHop = queueTab:Toggle({
 })
 CFG.queueAutoHop.el = elQueueHop
 
+local elQueueHopTime = queueTab:Slider({
+	Title = "Hop After (seconds)",
+	Value = { Min = 1, Max = 100, Default = 20, Increment = 1 },
+	Callback = function(v) setCfg("queueHopTimeout", math.clamp(tonumber(v) or 20, 1, 100)) end,
+})
+CFG.queueHopTimeout.el = elQueueHopTime
+
 queueTab:Paragraph({
 	Title = "Note",
-	Desc = "Hops only go to servers with 35+ players, so it never lands somewhere dead. After 100 seconds on a pad with no match it hops.",
+	Desc = "Hops only go to servers with 35+ players, so it never lands somewhere dead.",
 })
 
 queueTab:Section({ Title = "Debug" })
@@ -2722,7 +2789,7 @@ hopPara = queueTab:Paragraph({
 
 queueTab:Paragraph({
 	Title = "How it works",
-	Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. If your pad fills it moves to the other pad of that ring. Walk speed while queuing is fixed at 35.",
+	Desc = "A selected ring mode is a hard target: the queue walks straight to that mode's pad the moment it enables, no waiting for another player. If your pad fills it moves to the other pad of that ring. Walk speed defaults to 16, the game's normal speed.",
 })
 
 local miscTab = Window:Tab({ Title = "Misc", Icon = "wrench" })
